@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DermaScan - preliminary skin lesion screening</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <div class="brand">
+      <span class="brand-mark">+</span>
+      <span class="brand-name">DermaScan</span>
+    </div>
+    <span class="engine-badge" id="engine-badge">checking engine...</span>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <section class="hero">
+    <h1>A first look at a skin lesion,<br>in under a second.</h1>
+    <p class="sub">Upload a clear, close-up photo of a mole or spot.
+      A Vision Transformer ranks it against the 7 standard lesion
+      categories and shows you how confident it is about each one -
+      so you can decide, calmly, whether it needs a doctor's eyes.</p>
+  </section>
+
+  <div class="alert" role="note">
+    <strong>Preliminary screening only.</strong> This tool does not
+    diagnose anything. Any lesion that is new, changing, bleeding or
+    worrying should be examined by a dermatologist, whatever this
+    page says.
+  </div>
+
+  <main class="grid">
+
+    <section class="card">
+      <h2>1. Add a photo</h2>
+      <div class="dropzone" id="dropzone" tabindex="0">
+        <img id="preview" alt="" hidden>
+        <div class="dz-text" id="dz-text">
+          <p class="dz-big">Drag &amp; drop the photo here</p>
+          <p>or <span class="linklike">click to choose a file</span></p>
+          <p class="dz-small">JPG, PNG or WebP, up to 8 MB.
+             The photo is analysed in memory and never stored.</p>
+        </div>
+      </div>
+      <input type="file" id="file-input" accept=".jpg,.jpeg,.png,.webp" hidden>
+
+      <div class="abcde-section">
+        <h3>Optional ABCDE self-check</h3>
+        <p class="fineprint">Check any features that apply to this lesion:</p>
+        <div class="abcde-options">
+          <label><input type="checkbox" class="abcde-cb" value="A"> <strong>A</strong>symmetry (one half unlike the other)</label>
+          <label><input type="checkbox" class="abcde-cb" value="B"> Irregular <strong>B</strong>order (ragged, notched, blurred)</label>
+          <label><input type="checkbox" class="abcde-cb" value="C"> <strong>C</strong>olour variation (mixed shades)</label>
+          <label><input type="checkbox" class="abcde-cb" value="D"> <strong>D</strong>iameter over 6mm (pencil eraser size)</label>
+          <label><input type="checkbox" class="abcde-cb" value="E"> <strong>E</strong>volving (changing over time)</label>
+        </div>
+      </div>
+
+      <button class="primary" id="btn-scan" disabled>Analyse photo</button>
+      <p class="status" id="status"></p>
+
+      <div class="howto">
+        <h3>For a useful result</h3>
+        <ul>
+          <li>Good light, lesion in focus and filling most of the frame</li>
+          <li>No flash glare, no filters, no screenshots of photos</li>
+          <li>One lesion per photo</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. Ranked result</h2>
+      <div id="quality-warnings" class="alert quality-alert" hidden></div>
+      <div id="result-empty" class="empty">
+        Nothing analysed yet. Your ranked result will appear here,
+        most likely category first, with a confidence bar for each.
+      </div>
+      <div id="result" hidden>
+        <div class="print-header only-print">
+          <h1>DermaScan — Preliminary Screening Report</h1>
+          <p class="fineprint">Screening support only — not a medical diagnosis.</p>
+          <div class="print-thumb-box"><img id="print-thumb" alt="Lesion photo preview"></div>
+        </div>
+        <div class="top-result">
+          <p class="top-label">Most likely</p>
+          <p class="top-name" id="top-name"></p>
+          <p class="top-meta">
+            <span class="risk" id="top-risk"></span>
+            <span id="top-conf"></span>
+          </p>
+          <p id="top-note"></p>
+          <p class="abcde-note" id="abcde-note" hidden></p>
+          <p class="next-step"><strong>Next step:</strong>
+            <span id="top-next"></span></p>
+        </div>
+        <div id="bars"></div>
+        <p class="fineprint" id="result-meta"></p>
+        <div class="result-actions no-print">
+          <button class="ghost" id="btn-print-report">Download / Print Report</button>
+          <button class="ghost" id="btn-reset">Scan another photo</button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <section class="card history-card">
+    <div class="history-head">
+      <h2>Recent scans on this device</h2>
+      <button class="ghost" id="btn-clear-history">Clear history</button>
+    </div>
+    <p class="fineprint">Only the result is kept - never the photo.
+       This is a convenience list, not a medical record.</p>
+    <ul class="history" id="history"></ul>
+    <p class="empty" id="history-empty">No scans yet.</p>
+  </section>
+
+  <footer>
+    <p>DermaScan ranks photos against the 7 HAM10000 lesion categories
+       (akiec, bcc, bkl, df, mel, nv, vasc). Screening support for
+       people deciding whether to see a doctor - it is not a medical
+       device and not a substitute for one.</p>
+  </footer>
+
+</div>
+
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>

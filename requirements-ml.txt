@@ -1,0 +1,6 @@
+# Optional: the real Vision Transformer engine.
+# Heavy (PyTorch is ~800 MB) - install only on the machine that
+# will serve predictions, then set MODEL_ID in .env.
+#   pip install -r requirements-ml.txt
+transformers>=4.40
+torch>=2.2
