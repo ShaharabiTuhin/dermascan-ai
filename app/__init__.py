@@ -10,6 +10,7 @@ import io
 import os
 import time
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
@@ -74,11 +75,18 @@ def create_app(test_config=None):
     # -- pages ---------------------------------------------------------
     @app.get("/")
     def index():
-        return render_template("index.html")
+        return render_template(
+            "index.html",
+            gemini_enabled=model_service.gemini_available(),
+        )
 
     @app.get("/health")
     def health():
-        return jsonify({"status": "ok", **model_service.engine_status()})
+        return jsonify({
+            "status": "ok",
+            "gemini_available": model_service.gemini_available(),
+            **model_service.engine_status(),
+        })
 
     # -- API -----------------------------------------------------------
     @app.post("/api/predict")
@@ -108,7 +116,63 @@ def create_app(test_config=None):
         abcde_count = request.form.get("abcde_count", 0, type=int)
         abcde_count = max(0, min(5, abcde_count))
 
+        if request.form.get("analysis_mode") == "gemini":
+            if request.form.get("gemini_consent") != "1":
+                return jsonify({
+                    "error": "Consent is required before sending this photo "
+                             "to Google Gemini."
+                }), 400
+            if not model_service.gemini_available():
+                return jsonify({
+                    "error": "Gemini is not configured on this server."
+                }), 503
+
+            image = Image.open(io.BytesIO(data))
+            image.load()
+            mime_type = Image.MIME.get(image.format)
+            if not mime_type:
+                return jsonify({
+                    "error": "That image format is not supported."
+                }), 400
+            try:
+                observations = model_service.describe_with_gemini(
+                    data, mime_type
+                )
+            except model_service.GeminiAPIError as exc:
+                return jsonify({"error": str(exc)}), 502
+
+            return jsonify({
+                "engine": "gemini",
+                "observations": observations,
+                "results": [],
+                "quality_warnings": model_service.check_image_quality(image),
+                "abcde_count": abcde_count,
+                "scanned_at": datetime.now(timezone.utc).isoformat(
+                    timespec="seconds"
+                ),
+                "disclaimer": "AI-generated visual observations only; this "
+                              "is not a diagnosis. See a dermatologist about "
+                              "any lesion that concerns you.",
+            })
+
+        if request.form.get("analysis_mode"):
+            return jsonify({"error": "Unsupported analysis mode."}), 400
+
         results, mode, quality_warnings = model_service.predict(data)
+        if mode == "demo":
+            return jsonify({
+                "engine": "demo",
+                "results": [],
+                "quality_warnings": quality_warnings,
+                "abcde_count": abcde_count,
+                "scanned_at": datetime.now(timezone.utc).isoformat(
+                    timespec="seconds"
+                ),
+                "disclaimer": "No image-classification model is available. "
+                              "Demo mode does not provide lesion "
+                              "classifications or medical probabilities.",
+            })
+
         entry = history.add(data, results[0], mode, abcde_count)
         return jsonify({
             "engine": mode,

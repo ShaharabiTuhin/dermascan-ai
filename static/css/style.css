@@ -127,6 +127,16 @@ button.ghost:hover { color: var(--ink); border-color: var(--muted); }
 .bar-row.top .bar-name { font-weight: bold; }
 
 .fineprint { color: var(--muted); font-size: 12.5px; }
+.gemini-consent {
+  display: flex; align-items: flex-start; gap: 8px; margin-top: 12px;
+  color: var(--muted); font-size: 13px;
+}
+.gemini-consent input { margin-top: 3px; accent-color: var(--teal); }
+.observation-panel {
+  background: var(--soft); border-radius: 10px; padding: 14px 16px;
+}
+.observation-panel h3 { margin-top: 0; }
+.observation-panel p:last-child { margin-bottom: 0; }
 
 .history-card { margin-top: 22px; }
 .history-head { display: flex; justify-content: space-between; align-items: center; }

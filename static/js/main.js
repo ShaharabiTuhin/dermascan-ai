@@ -63,11 +63,17 @@ btnScan.addEventListener("click", async () => {
   if (!chosenFile) return;
   btnScan.disabled = true;
   btnScan.innerHTML = '<span class="spinner"></span>Analysing...';
-  setStatus("Analysing... the first scan can take a few seconds " +
-            "while the model warms up.");
-  
+  const useGemini = document.getElementById("gemini-consent")?.checked;
+  setStatus(useGemini
+    ? "Sending the photo to Gemini for visual observations..."
+    : "Analysing... the first scan can take a few seconds while the model warms up.");
+
   const form = new FormData();
   form.append("image", chosenFile);
+  if (useGemini) {
+    form.append("analysis_mode", "gemini");
+    form.append("gemini_consent", "1");
+  }
 
   const abcdeBoxes = document.querySelectorAll(".abcde-cb:checked");
   const abcdeCount = abcdeBoxes.length;
@@ -90,7 +96,6 @@ btnScan.addEventListener("click", async () => {
 });
 
 function renderResult(data, abcdeCount) {
-  const top = data.results[0];
   document.getElementById("result-empty").hidden = true;
   const box = document.getElementById("result");
   box.hidden = false;
@@ -107,12 +112,39 @@ function renderResult(data, abcdeCount) {
     qwEl.innerHTML = "";
   }
 
+  const rankedResult = document.getElementById("ranked-result");
+  const bars = document.getElementById("bars");
+  const demoNotice = document.getElementById("demo-notice");
+  const observationsPanel = document.getElementById("gemini-observations");
+  const resultMeta = document.getElementById("result-meta");
+  const printButton = document.getElementById("btn-print-report");
+  rankedResult.hidden = data.engine !== "model";
+  bars.hidden = data.engine !== "model";
+  demoNotice.hidden = data.engine !== "demo";
+  observationsPanel.hidden = data.engine !== "gemini";
+  resultMeta.hidden = data.engine === "demo";
+  printButton.hidden = data.engine === "demo";
+
+  if (data.engine === "demo") {
+    return;
+  }
+
+  if (data.engine === "gemini") {
+    document.getElementById("observations-text").textContent =
+      data.observations;
+    resultMeta.textContent =
+      "Scanned " + new Date(data.scanned_at).toLocaleString() +
+      " - Gemini visual observations. " + data.disclaimer;
+    return;
+  }
+
+  const top = data.results[0];
   document.getElementById("top-name").textContent = top.name;
   const risk = document.getElementById("top-risk");
   risk.textContent = top.risk.toUpperCase() + " RISK";
   risk.className = "risk " + top.risk;
   document.getElementById("top-conf").textContent =
-    (top.confidence * 100).toFixed(1) + "% confidence";
+    (top.confidence * 100).toFixed(1) + "% model score";
   document.getElementById("top-note").textContent = top.note;
 
   // ABCDE note
@@ -134,7 +166,6 @@ function renderResult(data, abcdeCount) {
     printThumb.src = preview.src;
   }
 
-  const bars = document.getElementById("bars");
   bars.innerHTML = "";
   data.results.forEach((r, i) => {
     const row = document.createElement("div");
@@ -154,9 +185,9 @@ function renderResult(data, abcdeCount) {
       }));
   });
 
-  document.getElementById("result-meta").textContent =
+  resultMeta.textContent =
     "Scanned " + new Date(data.scanned_at).toLocaleString() +
-    " - engine: " + (data.engine === "model" ? "Vision Transformer"
+    " - engine: " + (data.engine === "model" ? "image classifier"
                                               : "demo (no model loaded)") +
     ". " + data.disclaimer;
 }
@@ -199,7 +230,8 @@ async function loadHistory() {
       const li = document.createElement("li");
       const left = document.createElement("span");
       left.textContent = s.top_name + " - " +
-        (s.confidence * 100).toFixed(1) + "% (" + s.risk + " risk)";
+        (s.confidence * 100).toFixed(1) + "% model score (" +
+        s.risk + " risk)";
       const when = document.createElement("span");
       when.className = "when";
       when.textContent = new Date(s.created_at).toLocaleString();
@@ -218,9 +250,13 @@ document.getElementById("btn-clear-history")
 fetch("/health").then((r) => r.json()).then((h) => {
   const badge = document.getElementById("engine-badge");
   if (h.engine === "model") {
-    badge.textContent = "Vision Transformer model loaded";
+    badge.textContent = "Image model loaded (scores are not diagnoses)";
+  } else if (h.gemini_available) {
+    badge.textContent = "Gemini available - opt-in observations";
   } else {
-    badge.textContent = "Demo engine - no ML model loaded (see README)";
+    badge.textContent = h.model_id
+      ? "Configured image model unavailable"
+      : "No image model configured";
     badge.classList.add("demo");
   }
 }).catch(() => {

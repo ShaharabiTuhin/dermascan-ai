@@ -1,37 +1,25 @@
-"""
-model_service.py - one place that answers "what does this image
-most likely show?", whichever engine is available.
+"""Image model integrations for classification and visual description.
 
-Two engines, in order of preference:
-
-1. A real Vision Transformer from Hugging Face, loaded lazily on the
-   first request (loading at import time would make the app take
-   half a minute to boot and would crash it on machines without the
-   ML stack). Set MODEL_ID in .env and install requirements-ml.txt.
-   The pipeline runs on GPU when PyTorch sees one, CPU otherwise,
-   and the loaded pipeline is cached for the life of the process.
-
-2. A clearly-labelled DEMO engine used when the ML stack is not
-   installed. It scores the image from simple colour/texture
-   statistics so the whole product - upload, ranking, history,
-   UI - can be tried end to end. Its output says mode="demo" and
-   the UI shows a badge, because presenting a heuristic as a
-   medical model would be dishonest. It is a placeholder for the
-   real model, nothing more.
-
-The image is processed in memory and never written to disk.
+Hugging Face classifiers are loaded lazily and return model scores.
+Gemini is opt-in and returns non-diagnostic visual observations only.
+Without a configured classifier, no lesion scores are produced.
 """
 
-import hashlib
+import base64
 import io
+import json
 import logging
-import math
 import os
+import re
 import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from PIL import Image, ImageFilter, ImageStat
 
-from .labels import LABEL_CODES, describe
+from .labels import LABEL_CODES, LABELS, describe
 
 log = logging.getLogger(__name__)
 
@@ -39,8 +27,162 @@ _lock = threading.Lock()
 _pipeline = None          # the HF pipeline, once loaded
 _pipeline_failed = False  # don't retry a failed load on every request
 
+_MODEL_LABEL_ALIASES = {
+    "akiec": ("actinic_keratoses", "actinic_keratosis"),
+    "bcc": ("basal_cell_carcinoma",),
+    "bkl": ("benign_keratosis-like_lesions",),
+    "df": ("dermatofibroma",),
+    "mel": ("melanoma",),
+    "nv": ("melanocytic_nevi", "melanocytic_nevus"),
+    "vasc": ("vascular_lesions", "vascular_lesion"),
+}
 
-def _check_image_quality(image):
+
+def _normalise_label(label):
+    return re.sub(r"[^a-z0-9]", "", str(label).lower())
+
+
+_LABEL_CODE_BY_NAME = {}
+for _code, _details in LABELS.items():
+    _LABEL_CODE_BY_NAME[_normalise_label(_code)] = _code
+    _LABEL_CODE_BY_NAME[_normalise_label(_details[0])] = _code
+    for _alias in _MODEL_LABEL_ALIASES.get(_code, ()):
+        _LABEL_CODE_BY_NAME[_normalise_label(_alias)] = _code
+
+
+def _label_code(label):
+    return _LABEL_CODE_BY_NAME.get(_normalise_label(label))
+
+
+class GeminiAPIError(RuntimeError):
+    """A Gemini request failed or returned an unusable response."""
+
+
+def gemini_available():
+    return bool(os.environ.get("GEMINI_API_KEY", "").strip())
+
+
+def describe_with_gemini(image_bytes, mime_type):
+    """Return non-diagnostic visual observations from Gemini."""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise GeminiAPIError("Gemini is not configured on this server.")
+
+    model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", model):
+        raise GeminiAPIError("The configured Gemini model name is invalid.")
+
+    endpoint = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        + urllib.parse.quote(model, safe="")
+        + ":generateContent"
+    )
+    prompt = (
+        "Describe only directly visible, non-diagnostic image features such "
+        "as focus, color variation, symmetry, or border appearance. Do not "
+        "name or guess a skin condition, mention cancer, estimate risk or "
+        "probabilities, or recommend treatment. If a lesion is visible, say "
+        "that a photo cannot determine what it is and that a clinician can "
+        "assess it. If the image is unclear, say so. Keep the response under "
+        "80 words."
+    )
+    payload = {
+        "contents": [{
+            "parts": [
+                {"text": prompt},
+                {
+                    "inline_data": {
+                        "mime_type": mime_type,
+                        "data": base64.b64encode(image_bytes).decode("ascii"),
+                    }
+                },
+            ]
+        }],
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 180},
+    }
+    request = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="POST",
+    )
+
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                response_data = json.loads(response.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code == 503 and attempt < 2:
+                delay = 2 ** attempt
+                log.warning(
+                    "Gemini API returned HTTP 503; retrying in %s second(s)",
+                    delay,
+                )
+                time.sleep(delay)
+                continue
+
+            log.error("Gemini API returned HTTP %s", exc.code)
+            if exc.code == 503:
+                message = (
+                    "Gemini is temporarily unavailable (HTTP 503). "
+                    "Please try again in a few minutes."
+                )
+            elif exc.code == 429:
+                message = (
+                    "Gemini's request limit was reached. Check the API "
+                    "quota or try again later."
+                )
+            elif exc.code in (401, 403):
+                message = (
+                    "Gemini rejected the API key or its permissions. "
+                    "Check the server configuration."
+                )
+            elif exc.code == 404:
+                message = (
+                    "The configured Gemini model was not found. Check "
+                    "GEMINI_MODEL."
+                )
+            else:
+                message = (
+                    "Gemini could not process this image (HTTP "
+                    f"{exc.code}). Check the model configuration and try again."
+                )
+            raise GeminiAPIError(message) from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            log.error("Gemini API request failed: %s", exc)
+            raise GeminiAPIError(
+                "Gemini is unavailable right now. Please try again."
+            ) from exc
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            log.error("Gemini API returned invalid JSON")
+            raise GeminiAPIError(
+                "Gemini returned an unreadable response. Please try again."
+            ) from exc
+
+    try:
+        parts = response_data["candidates"][0]["content"]["parts"]
+        text = "\n".join(
+            part["text"] for part in parts
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        ).strip()
+    except (KeyError, IndexError, TypeError) as exc:
+        log.error("Gemini API response did not contain text")
+        raise GeminiAPIError(
+            "Gemini did not return visual observations. Please try again."
+        ) from exc
+
+    if not text:
+        raise GeminiAPIError(
+            "Gemini did not return visual observations. Please try again."
+        )
+    return text[:2000]
+
+
+def check_image_quality(image):
     """Analyse image and return a list of gentle quality warning strings."""
     warnings = []
     try:
@@ -98,19 +240,19 @@ def _load_pipeline():
                 config = pipe.model.config
                 id2label = getattr(config, "id2label", None)
                 if id2label and isinstance(id2label, dict):
-                    model_labels = [str(v).lower() for v in id2label.values()]
+                    model_labels = [str(v) for v in id2label.values()]
 
-            matched = False
-            if model_labels:
-                for ml in model_labels:
-                    if any(c == ml or LABELS_NAME[c] in ml or ml in LABELS_NAME[c] for c in LABEL_CODES):
-                        matched = True
-                        break
-            else:
-                matched = True
+            matched = (
+                not model_labels
+                or any(_label_code(model_label) for model_label in model_labels)
+            )
 
             if not matched:
-                log.error("Model %s loaded, but none of its labels match the 7 HAM10000 categories (%s). Staying on demo engine.", model_id, LABEL_CODES)
+                log.error(
+                    "Model %s has no labels matching the supported categories "
+                    "(%s). No classifier is available.",
+                    model_id, LABEL_CODES,
+                )
                 _pipeline_failed = True
                 return None
 
@@ -118,7 +260,7 @@ def _load_pipeline():
             log.info("DermaScan engine status: active engine = model (model_id=%s)", model_id)
         except Exception as exc:  # missing torch, offline, bad id...
             _pipeline_failed = True
-            log.warning("Could not load model %s (%s) - using demo engine", model_id, exc)
+            log.warning("Could not load model %s (%s)", model_id, exc)
     return _pipeline
 
 
@@ -134,12 +276,7 @@ def _predict_with_model(pipe, image):
     results = pipe(image)
     scores = {}
     for item in results:
-        label = str(item["label"]).lower()
-        # HF models variously label outputs "mel", "Melanoma",
-        # "LABEL_4"... map anything recognisable onto our 7 codes,
-        # and keep unrecognised labels out rather than guessing.
-        code = next((c for c in LABEL_CODES
-                     if c == label or LABELS_NAME[c] in label), None)
+        code = _label_code(item["label"])
         if code:
             scores[code] = scores.get(code, 0.0) + float(item["score"])
     if not scores:
@@ -148,74 +285,35 @@ def _predict_with_model(pipe, image):
         scores.setdefault(code, 0.0)
     return _normalise(scores)
 
-
-# lowercase display names, used when matching HF label strings
-from .labels import LABELS as _LABELS  # noqa: E402
-LABELS_NAME = {code: data[0].lower() for code, data in _LABELS.items()}
-
-
-def _predict_demo(image_bytes, image):
-    """Deterministic heuristic scoring from image statistics.
-
-    Uses the mean RGB, the darkness spread and a hash of the bytes,
-    so the same image always gets the same answer and different
-    images get visibly different rankings. It is stable and demoable
-    - and it is NOT a medical model (see module docstring).
-    """
-    small = image.convert("RGB").resize((32, 32))
-    pixels = list(small.getdata())
-    n = len(pixels)
-    mean = [sum(p[i] for p in pixels) / n for i in range(3)]
-    spread = math.sqrt(sum((p[0] - mean[0]) ** 2 for p in pixels) / n)
-
-    digest = hashlib.sha256(image_bytes).digest()
-    seed = [digest[i] / 255.0 for i in range(len(LABEL_CODES))]
-
-    # hand-tuned nudges: very dark, high-contrast lesions lean towards
-    # the pigmented classes; reddish images towards vascular, etc.
-    darkness = 1.0 - (sum(mean) / 3.0) / 255.0
-    redness = mean[0] / (mean[1] + mean[2] + 1.0)
-    base = {
-        "nv":    0.30 + 0.25 * darkness,
-        "mel":   0.10 + 0.30 * darkness * (spread / 60.0),
-        "bkl":   0.16 + 0.10 * (spread / 60.0),
-        "bcc":   0.10 + 0.12 * redness,
-        "akiec": 0.09 + 0.10 * redness,
-        "vasc":  0.07 + 0.22 * max(0.0, redness - 0.9),
-        "df":    0.08 + 0.08 * darkness,
-    }
-    scores = {code: max(0.01, base[code] * (0.55 + seed[i]))
-              for i, code in enumerate(LABEL_CODES)}
-    return _normalise(scores)
-
-
 def predict(image_bytes):
     """Returns (ranked_results, mode, quality_warnings) where each result is a dict
-    with the label description plus a confidence between 0 and 1."""
+    with the label description plus a model score between 0 and 1.
+
+    The result list is empty when no classifier is available.
+    """
     image = Image.open(io.BytesIO(image_bytes))
     image.load()
 
-    quality_warnings = _check_image_quality(image)
+    quality_warnings = check_image_quality(image)
 
     pipe = _load_pipeline()
-    ranked, mode = None, "demo"
-    if pipe is not None:
-        try:
-            ranked = _predict_with_model(pipe, image.convert("RGB"))
-            if ranked:
-                mode = "model"
-        except Exception as exc:
-            log.warning("Model inference failed (%s) - using demo engine", exc)
-            ranked = None
-    if ranked is None:
-        ranked = _predict_demo(image_bytes, image)
+    if pipe is None:
+        return [], "demo", quality_warnings
+
+    try:
+        ranked = _predict_with_model(pipe, image.convert("RGB"))
+    except Exception as exc:
+        log.warning("Model inference failed: %s", exc)
+        ranked = None
+    if not ranked:
+        return [], "demo", quality_warnings
 
     results = []
     for code, prob in ranked:
         item = describe(code)
         item["confidence"] = round(prob, 4)
         results.append(item)
-    return results, mode, quality_warnings
+    return results, "model", quality_warnings
 
 
 def engine_status():

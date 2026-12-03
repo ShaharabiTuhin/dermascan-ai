@@ -68,7 +68,8 @@ class History:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 "SELECT created_at, top_code, top_name, confidence,"
-                " risk, engine, abcde_count FROM scans ORDER BY id DESC LIMIT ?",
+                " risk, engine, abcde_count FROM scans"
+                " WHERE engine != 'demo' ORDER BY id DESC LIMIT ?",
                 (limit,)).fetchall()
         return [dict(row) for row in rows]
 

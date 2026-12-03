@@ -21,11 +21,11 @@
 <div class="wrap">
 
   <section class="hero">
-    <h1>A first look at a skin lesion,<br>in under a second.</h1>
-    <p class="sub">Upload a clear, close-up photo of a mole or spot.
-      A Vision Transformer ranks it against the 7 standard lesion
-      categories and shows you how confident it is about each one -
-      so you can decide, calmly, whether it needs a doctor's eyes.</p>
+    <h1>A clearer look at a skin lesion.</h1>
+    <p class="sub">Upload a clear, close-up photo for optional,
+      non-diagnostic visual observations. A separately configured
+      image-classification model can show its scores, but no photo
+      result can determine what a skin lesion is.</p>
   </section>
 
   <div class="alert" role="note">
@@ -49,6 +49,16 @@
         </div>
       </div>
       <input type="file" id="file-input" accept=".jpg,.jpeg,.png,.webp" hidden>
+      {% if gemini_enabled %}
+      <label class="gemini-consent">
+        <input type="checkbox" id="gemini-consent">
+        Use Gemini for non-diagnostic visual observations. This sends the
+        selected photo to Google for processing.
+      </label>
+      {% else %}
+      <p class="fineprint">Gemini is not configured. Add GEMINI_API_KEY to
+        the server's .env file and restart it to enable opt-in observations.</p>
+      {% endif %}
 
       <div class="abcde-section">
         <h3>Optional ABCDE self-check</h3>
@@ -76,11 +86,10 @@
     </section>
 
     <section class="card">
-      <h2>2. Ranked result</h2>
+      <h2>2. Analysis</h2>
       <div id="quality-warnings" class="alert quality-alert" hidden></div>
       <div id="result-empty" class="empty">
-        Nothing analysed yet. Your ranked result will appear here,
-        most likely category first, with a confidence bar for each.
+        Nothing analysed yet. Results depend on a configured image model.
       </div>
       <div id="result" hidden>
         <div class="print-header only-print">
@@ -88,8 +97,19 @@
           <p class="fineprint">Screening support only — not a medical diagnosis.</p>
           <div class="print-thumb-box"><img id="print-thumb" alt="Lesion photo preview"></div>
         </div>
-        <div class="top-result">
-          <p class="top-label">Most likely</p>
+        <div id="demo-notice" class="alert" role="status" hidden>
+          No image-classification model is available. Demo mode does not produce
+          lesion classifications or medical probabilities. Configure a
+          model, or enable Gemini for non-diagnostic visual observations.
+        </div>
+        <div id="gemini-observations" class="observation-panel" hidden>
+          <h3>AI-generated visual observations</h3>
+          <p id="observations-text"></p>
+          <p class="fineprint">Not a diagnosis or a risk assessment. The photo
+            was sent to Google Gemini because you opted in.</p>
+        </div>
+        <div class="top-result" id="ranked-result">
+          <p class="top-label">Highest model score</p>
           <p class="top-name" id="top-name"></p>
           <p class="top-meta">
             <span class="risk" id="top-risk"></span>
@@ -123,10 +143,9 @@
   </section>
 
   <footer>
-    <p>DermaScan ranks photos against the 7 HAM10000 lesion categories
-       (akiec, bcc, bkl, df, mel, nv, vasc). Screening support for
-       people deciding whether to see a doctor - it is not a medical
-       device and not a substitute for one.</p>
+    <p>    DermaScan may show scores from a configured image classifier
+    or non-diagnostic visual observations from Gemini. It is not a
+    medical device or a substitute for a dermatologist.</p>
   </footer>
 
 </div>
