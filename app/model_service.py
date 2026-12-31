@@ -17,7 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from PIL import Image, ImageFilter, ImageStat
+from PIL import Image, ImageFilter, ImageOps, ImageStat
 
 from .labels import LABEL_CODES, LABELS, describe
 
@@ -293,6 +293,9 @@ def predict(image_bytes):
     """
     image = Image.open(io.BytesIO(image_bytes))
     image.load()
+    # Phone photos are often stored rotated; honour EXIF orientation
+    # so the model sees the lesion the way the user framed it.
+    image = ImageOps.exif_transpose(image)
 
     quality_warnings = check_image_quality(image)
 
@@ -301,7 +304,9 @@ def predict(image_bytes):
         return [], "demo", quality_warnings
 
     try:
-        ranked = _predict_with_model(pipe, image.convert("RGB"))
+        rgb = image.convert("RGB")
+        rgb.thumbnail((1024, 1024))  # bound CPU/memory on huge photos
+        ranked = _predict_with_model(pipe, rgb)
     except Exception as exc:
         log.warning("Model inference failed: %s", exc)
         ranked = None

@@ -175,3 +175,29 @@ ML product design (limitations surfaced, not hidden)
 *Part of a six-project portfolio series, each project in a different
 stack and a different visual identity. Not a medical device.*
 # dermascan-ai
+
+## Changelog
+
+### 2026-12-30 — Reel bundle update
+
+Skeleton handoff while analysing, error shake, success check, confidence count-up, staggered result bars, preview aspect-ratio (no layout shift), reduced-motion support. Security: quality warnings now rendered with textContent (no innerHTML injection); upload type/size/byte validation rechecked (already server-side). Skipped: Redis/load balancer/circuit breaker/scaling/Brotli (host-handled), confetti/glitch/magnetic (medical UI, frequent use).
+
+### 2026-12-31 — Audit fix bundle
+
+Developer info in footer (Gazi Shaharabi Anwar Tuhin, AI Engineer,
+portfolio/GitHub/LinkedIn, no phone). Clearly labelled demo sample
+result (illustrative numbers, never saved, works with no model/key).
+Privacy/security: scan history is now scoped per browser via an
+httpOnly signed cookie (only its hash is stored) — visitors can no
+longer list or clear each other's scans; no hard-coded fallback
+SECRET_KEY; Gemini uploads are EXIF-transposed, metadata-stripped and
+size-bounded before leaving the server; decompression-bomb pixel cap;
+EXIF orientation honoured for the classifier; stronger CSP/
+Permissions-Policy/HSTS headers; /health no longer leaks MODEL_ID.
+Fixes: docker-compose port mapping (5000:7860), .dockerignore so
+.env/data never enter the image, preview object-URL cleanup, fetch
+non-JSON guard, history-clear confirmation, focus-visible + mobile
+history layout. Tests: 21 passed.
+Skipped with reason: Redis/load balancer/circuit breaker/scaling
+(single-instance free hosting), Brotli (host-handled), CAPTCHA
+(patient friction), confetti/glitch/magnetic (medical UI).

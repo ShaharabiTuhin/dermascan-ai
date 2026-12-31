@@ -1,12 +1,12 @@
-version: '3.8'
-
 services:
   dermascan:
     build: .
+    # Dockerfile serves on 7860 (Hugging Face Spaces); map host 5000 to it.
     ports:
-      - "5000:5000"
+      - "5000:7860"
     volumes:
       - ./data:/app/data
     environment:
       - FLASK_DEBUG=0
+      - COOKIE_SECURE=${COOKIE_SECURE:-0}
     restart: unless-stopped

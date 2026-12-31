@@ -94,7 +94,7 @@ button.primary {
   font-size: 16px; font-weight: bold; cursor: pointer;
 }
 button.primary:hover:not(:disabled) { background: var(--teal-dark); }
-button.primary:disabled { background: #a9c6c7; cursor: not-allowed; }
+button.primary:disabled { background: #dce9ea; color: #41606b; cursor: not-allowed; }
 button.ghost {
   background: none; border: 1px solid var(--line); border-radius: 8px;
   padding: 6px 12px; font-size: 13px; color: var(--muted); cursor: pointer;
@@ -149,12 +149,22 @@ ul.history li {
 ul.history .when { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 
 footer { color: var(--muted); font-size: 13px; padding: 26px 0 40px; }
+footer .developer a { color: var(--teal-dark); font-weight: bold; }
+.demo-btn { width: 100%; margin-top: 10px; padding: 10px; }
+:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
+button, .dropzone, label { -webkit-tap-highlight-color: transparent; }
+@media (max-width: 480px) {
+  .history-head { flex-wrap: wrap; gap: 8px; }
+  ul.history li { flex-direction: column; gap: 2px; }
+  .result-actions { flex-wrap: wrap; }
+}
 
 /* ABCDE Self-check & Quality Warnings & Print styles */
 .abcde-section { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
 .abcde-section h3 { font-size: 14px; margin: 0 0 4px; color: var(--ink); }
 .abcde-options { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; font-size: 13.5px; color: var(--muted); }
-.abcde-options label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.abcde-options label { display: block; cursor: pointer; }
+.abcde-options input { margin-right: 8px; vertical-align: -2px; }
 .abcde-options input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--teal); cursor: pointer; }
 .abcde-note { background: #eef6f6; border-left: 4px solid var(--teal); padding: 10px 12px; border-radius: 4px; font-size: 14px; margin: 12px 0 0; color: var(--teal-dark); }
 
@@ -196,3 +206,16 @@ footer { color: var(--muted); font-size: 13px; padding: 26px 0 40px; }
   .engine-badge { font-size: 10.5px; padding: 3px 8px; }
   .top-name { font-size: 20px; }
 }
+
+/* Reel bundle 2026-12-30: skeleton handoff, error shake, pop-in stagger, CLS guard */
+#preview{aspect-ratio:4/3;object-fit:cover;width:100%}
+.skeleton{display:grid;gap:10px;margin-top:14px}
+.skeleton i{display:block;height:16px;border-radius:6px;background:linear-gradient(90deg,#e5eeee 25%,#f4f8f8 50%,#e5eeee 75%);background-size:200% 100%;animation:shimmer 1.2s infinite}
+@keyframes shimmer{to{background-position:-200% 0}}
+@keyframes shake{20%,60%{transform:translateX(-5px)}40%,80%{transform:translateX(5px)}}
+.shake{animation:shake .4s ease}
+@keyframes popin{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+.bar-row{animation:popin .35s ease both;animation-delay:calc(var(--i,0)*60ms)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+[hidden] { display: none !important; }

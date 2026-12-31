@@ -6,21 +6,24 @@ Flask application factory. Configuration comes from the environment
 out of the box in demo-engine mode with zero configuration.
 """
 
+import hashlib
 import io
 import os
+import secrets
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
-from PIL import Image
+from flask import Flask, jsonify, render_template, request, session
+from PIL import Image, ImageOps
 
 from . import model_service
 from .history import History
 
 ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024          # 8 MB is plenty for a photo
+MAX_IMAGE_PIXELS = 40_000_000                # decompression-bomb guard
 RATE_LIMIT = 20                              # predictions per IP per hour
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -28,6 +31,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 def _is_valid_image(data):
     try:
         img = Image.open(io.BytesIO(data))
+        if img.width * img.height > MAX_IMAGE_PIXELS:
+            return False
         img.verify()
         return img.format in {"JPEG", "PNG", "WEBP"}
     except Exception:
@@ -40,7 +45,13 @@ def create_app(test_config=None):
                 static_folder=str(BASE_DIR / "static"))
     app.config.update(
         MAX_CONTENT_LENGTH=MAX_UPLOAD_BYTES,
-        SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-change-me"),
+        # No hard-coded fallback secret: without SECRET_KEY each process
+        # gets a random one (browser history sessions reset on restart).
+        SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE") == "1",
+        PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
     )
     if test_config:
         app.config.update(test_config)
@@ -59,11 +70,30 @@ def create_app(test_config=None):
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' blob: data:; "
-            "style-src 'self'; script-src 'self'")
+            "style-src 'self'; script-src 'self'; "
+            "base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+        response.headers["Permissions-Policy"] = (
+            "camera=(), microphone=(), geolocation=()")
+        if request.is_secure:
+            response.headers["Strict-Transport-Security"] = (
+                "max-age=31536000; includeSubDomains")
         return response
+
+    def owner_hash():
+        # Anonymous per-browser history scope: a random id in an
+        # httpOnly signed cookie; only its hash reaches the database,
+        # so one visitor can never list or clear another's scans.
+        if "owner_id" not in session:
+            session["owner_id"] = secrets.token_hex(16)
+            session.permanent = True
+        return hashlib.sha256(session["owner_id"].encode()).hexdigest()
 
     def rate_limited(ip):
         now = time.time()
+        if len(hits) > 4096:  # bound memory: drop expired windows
+            for key in [k for k, w in hits.items()
+                        if not w or now - w[-1] > 3600]:
+                del hits[key]
         window = hits[ip]
         while window and now - window[0] > 3600:
             window.popleft()
@@ -85,7 +115,9 @@ def create_app(test_config=None):
         return jsonify({
             "status": "ok",
             "gemini_available": model_service.gemini_available(),
-            **model_service.engine_status(),
+            "engine": model_service.engine_status()["engine"],
+            "model_configured": bool(
+                model_service.engine_status()["model_id"]),
         })
 
     # -- API -----------------------------------------------------------
@@ -129,14 +161,15 @@ def create_app(test_config=None):
 
             image = Image.open(io.BytesIO(data))
             image.load()
-            mime_type = Image.MIME.get(image.format)
-            if not mime_type:
-                return jsonify({
-                    "error": "That image format is not supported."
-                }), 400
+            # Re-encode before it leaves this server: applies EXIF
+            # orientation, strips EXIF/GPS metadata, bounds the size.
+            image = ImageOps.exif_transpose(image).convert("RGB")
+            image.thumbnail((1600, 1600))
+            buf = io.BytesIO()
+            image.save(buf, "JPEG", quality=88)
             try:
                 observations = model_service.describe_with_gemini(
-                    data, mime_type
+                    buf.getvalue(), "image/jpeg"
                 )
             except model_service.GeminiAPIError as exc:
                 return jsonify({"error": str(exc)}), 502
@@ -173,7 +206,8 @@ def create_app(test_config=None):
                               "classifications or medical probabilities.",
             })
 
-        entry = history.add(data, results[0], mode, abcde_count)
+        entry = history.add(data, results[0], mode, abcde_count,
+                            owner_hash=owner_hash())
         return jsonify({
             "engine": mode,
             "results": results,
@@ -187,11 +221,11 @@ def create_app(test_config=None):
 
     @app.get("/api/history")
     def get_history():
-        return jsonify({"scans": history.recent()})
+        return jsonify({"scans": history.recent(owner_hash=owner_hash())})
 
     @app.delete("/api/history")
     def clear_history():
-        history.clear()
+        history.clear(owner_hash=owner_hash())
         return jsonify({"cleared": True})
 
     @app.errorhandler(413)

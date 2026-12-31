@@ -331,3 +331,45 @@ def test_abcde_count_stored_in_history(tmp_path, monkeypatch):
     assert len(scans) == 1
     assert scans[0]["abcde_count"] == 3
 
+
+
+def test_history_is_scoped_per_browser(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        model_service, "predict",
+        lambda _data: (model_results(), "model", []),
+    )
+    app = make_app(tmp_path)
+    alice, bob = app.test_client(), app.test_client()
+    alice.post("/api/predict", data=image_upload(),
+               content_type="multipart/form-data")
+    assert len(alice.get("/api/history").get_json()["scans"]) == 1
+    # Another browser sees nothing and cannot clear Alice's history.
+    assert bob.get("/api/history").get_json()["scans"] == []
+    bob.delete("/api/history")
+    assert len(alice.get("/api/history").get_json()["scans"]) == 1
+    alice.delete("/api/history")
+    assert alice.get("/api/history").get_json()["scans"] == []
+
+
+def test_developer_info_and_demo_sample_present(tmp_path):
+    page = make_app(tmp_path).test_client().get("/").data
+    assert b"Gazi Shaharabi Anwar Tuhin" in page
+    assert b"stuhin.tech" in page
+    assert b'id="btn-demo-sample"' in page
+
+
+def test_oversized_dimensions_rejected(tmp_path):
+    buf = io.BytesIO()
+    Image.new("RGB", (9000, 5000), (10, 10, 10)).save(buf, "PNG")
+    buf.seek(0)
+    res = make_app(tmp_path).test_client().post(
+        "/api/predict", data={"image": (buf, "huge.png")},
+        content_type="multipart/form-data")
+    assert res.status_code == 400
+
+
+def test_health_does_not_leak_model_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("MODEL_ID", "secret-ish/model-name")
+    data = make_app(tmp_path).test_client().get("/health").get_json()
+    assert "model_id" not in data
+    assert data["model_configured"] is True

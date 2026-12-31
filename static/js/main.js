@@ -14,15 +14,19 @@ const btnScan = document.getElementById("btn-scan");
 const statusEl = document.getElementById("status");
 let chosenFile = null;
 
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function setStatus(text, isError) {
   statusEl.textContent = text || "";
   statusEl.classList.toggle("error", !!isError);
+  if (isError && !reducedMotion) { statusEl.classList.remove("shake"); void statusEl.offsetWidth; statusEl.classList.add("shake"); }
 }
 
+let previewUrl = null;
 function choose(file) {
   if (!file) return;
   const okTypes = ["image/jpeg", "image/png", "image/webp"];
-  if (!okTypes.includes(file.type)) {
+  const okExt = /\.(jpe?g|png|webp)$/i.test(file.name || "");
+  if (!okTypes.includes(file.type) && !okExt) {
     setStatus("Please choose a JPG, PNG or WebP image.", true);
     return;
   }
@@ -31,7 +35,9 @@ function choose(file) {
     return;
   }
   chosenFile = file;
-  preview.src = URL.createObjectURL(file);
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = URL.createObjectURL(file);
+  preview.src = previewUrl;
   preview.hidden = false;
   dzText.hidden = true;
   btnScan.disabled = false;
@@ -62,6 +68,7 @@ dropzone.addEventListener("drop", (e) =>
 btnScan.addEventListener("click", async () => {
   if (!chosenFile) return;
   btnScan.disabled = true;
+  const sk=document.getElementById("result-skeleton"); if(sk) sk.hidden=false;
   btnScan.innerHTML = '<span class="spinner"></span>Analysing...';
   const useGemini = document.getElementById("gemini-consent")?.checked;
   setStatus(useGemini
@@ -81,15 +88,16 @@ btnScan.addEventListener("click", async () => {
 
   try {
     const res = await fetch("/api/predict", { method: "POST", body: form });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || "Something went wrong.");
     renderResult(data, abcdeCount);
-    setStatus("Done.");
+    setStatus("\u2713 Done.");
     loadHistory();
-    document.getElementById("result").scrollIntoView({ behavior: "smooth" });
+    document.getElementById("result").scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth" });
   } catch (err) {
     setStatus(err.message, true);
   } finally {
+    const sk=document.getElementById("result-skeleton"); if(sk) sk.hidden=true;
     btnScan.disabled = false;
     btnScan.textContent = "Analyse photo";
   }
@@ -104,9 +112,11 @@ function renderResult(data, abcdeCount) {
   const qwEl = document.getElementById("quality-warnings");
   if (data.quality_warnings && data.quality_warnings.length > 0) {
     qwEl.hidden = false;
-    qwEl.innerHTML = "<strong>Image quality note:</strong><ul>" +
-      data.quality_warnings.map(w => "<li>" + w + "</li>").join("") +
-      "</ul>";
+    qwEl.textContent = "";
+    const strong=document.createElement("strong"); strong.textContent="Image quality note:";
+    const ul=document.createElement("ul");
+    for (const w of data.quality_warnings) { const li=document.createElement("li"); li.textContent=w; ul.appendChild(li); }
+    qwEl.append(strong, ul);
   } else {
     qwEl.hidden = true;
     qwEl.innerHTML = "";
@@ -117,7 +127,36 @@ function renderResult(data, abcdeCount) {
   const demoNotice = document.getElementById("demo-notice");
   const observationsPanel = document.getElementById("gemini-observations");
   const resultMeta = document.getElementById("result-meta");
-  const printButton = document.getElementById("btn-print-report");
+  const printButton = /* Demo sample: illustrative only, clearly labelled, never saved. */
+document.getElementById("btn-demo-sample").addEventListener("click", () => {
+  const sample = [
+    ["Melanocytic nevus (mole)", "low", 0.62,
+     "An ordinary mole. The vast majority of moles are harmless.",
+     "Keep an eye on it: change is a reason to get it checked."],
+    ["Benign keratosis", "low", 0.18,
+     "A harmless, wart-like growth.", "Mention it at your next check-up."],
+    ["Basal cell carcinoma", "high", 0.08,
+     "The most common skin cancer.", "Book a dermatologist appointment soon."],
+    ["Melanoma", "high", 0.05,
+     "The most serious skin cancer.", "See a dermatologist urgently."],
+    ["Actinic keratosis", "medium", 0.04,
+     "A rough, sun-damaged patch.", "Show a dermatologist at a routine visit."],
+    ["Vascular lesion", "low", 0.02,
+     "A spot made of small blood vessels.", "No action unless it bleeds or changes."],
+    ["Dermatofibroma", "low", 0.01,
+     "A small, firm, harmless lump.", "Usually left alone unless it changes."],
+  ].map(([name, risk, confidence, note, next_step]) =>
+    ({ name, risk, confidence, note, next_step }));
+  renderResult({ engine: "model", results: sample, quality_warnings: [],
+    scanned_at: new Date().toISOString(),
+    disclaimer: "SAMPLE DEMO DATA — illustrative numbers only, not analysed " +
+      "from any photo and not a diagnosis." }, 0);
+  setStatus("Sample demo result shown — illustrative only, not your photo.");
+  document.getElementById("result").scrollIntoView(
+    { behavior: reducedMotion ? "auto" : "smooth" });
+});
+
+document.getElementById("btn-print-report");
   rankedResult.hidden = data.engine !== "model";
   bars.hidden = data.engine !== "model";
   demoNotice.hidden = data.engine !== "demo";
@@ -143,8 +182,9 @@ function renderResult(data, abcdeCount) {
   const risk = document.getElementById("top-risk");
   risk.textContent = top.risk.toUpperCase() + " RISK";
   risk.className = "risk " + top.risk;
-  document.getElementById("top-conf").textContent =
-    (top.confidence * 100).toFixed(1) + "% model score";
+  const confEl=document.getElementById("top-conf"); const target=top.confidence*100;
+  if (reducedMotion) confEl.textContent=target.toFixed(1)+"% model score";
+  else { const t0=performance.now(); const tick=(now)=>{const k=Math.min(1,(now-t0)/600); confEl.textContent=(target*k).toFixed(1)+"% model score"; if(k<1) requestAnimationFrame(tick);}; requestAnimationFrame(tick); }
   document.getElementById("top-note").textContent = top.note;
 
   // ABCDE note
@@ -169,7 +209,7 @@ function renderResult(data, abcdeCount) {
   bars.innerHTML = "";
   data.results.forEach((r, i) => {
     const row = document.createElement("div");
-    row.className = "bar-row" + (i === 0 ? " top" : "");
+    row.className = "bar-row" + (i === 0 ? " top" : ""); row.style.setProperty("--i", i);
     const pct = (r.confidence * 100).toFixed(1) + "%";
     row.innerHTML =
       '<div class="bar-head"><span class="bar-name"></span>' +
@@ -201,7 +241,8 @@ document.getElementById("btn-reset")
   .addEventListener("click", () => {
     chosenFile = null;
     fileInput.value = "";
-    preview.src = "";
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+    preview.removeAttribute("src");
     preview.hidden = true;
     dzText.hidden = false;
     btnScan.disabled = true;
@@ -243,6 +284,7 @@ async function loadHistory() {
 
 document.getElementById("btn-clear-history")
   .addEventListener("click", async () => {
+    if (!confirm("Clear this browser's scan history?")) return;
     await fetch("/api/history", { method: "DELETE" });
     loadHistory();
   });
@@ -254,7 +296,7 @@ fetch("/health").then((r) => r.json()).then((h) => {
   } else if (h.gemini_available) {
     badge.textContent = "Gemini available - opt-in observations";
   } else {
-    badge.textContent = h.model_id
+    badge.textContent = h.model_configured
       ? "Configured image model unavailable"
       : "No image model configured";
     badge.classList.add("demo");
