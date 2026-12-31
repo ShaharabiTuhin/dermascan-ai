@@ -50,15 +50,26 @@ def create_app(test_config=None):
         SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE") == "1",
+        # Vercel is always HTTPS, so default the cookie to Secure there.
+        SESSION_COOKIE_SECURE=(
+            os.environ.get("COOKIE_SECURE") == "1"
+            or bool(os.environ.get("VERCEL"))),
         PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
     )
     if test_config:
         app.config.update(test_config)
 
+    # Serverless filesystems (Vercel) are read-only except /tmp, and
+    # create_app() runs at import time there - writing the history DB
+    # under the project directory crashed the whole function with
+    # 500 FUNCTION_INVOCATION_FAILED. /tmp is writable but ephemeral
+    # (per instance), which is fine for convenience history.
+    default_db = (
+        "/tmp/dermascan/history.sqlite3"
+        if os.environ.get("VERCEL")
+        else str(BASE_DIR / "data" / "history.sqlite3"))
     db_path = (test_config or {}).get(
-        "HISTORY_DB", os.environ.get(
-            "HISTORY_DB", str(BASE_DIR / "data" / "history.sqlite3")))
+        "HISTORY_DB", os.environ.get("HISTORY_DB", default_db))
     history = History(db_path)
     hits = defaultdict(deque)   # ip -> deque[timestamps], in-memory
 

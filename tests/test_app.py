@@ -373,3 +373,19 @@ def test_health_does_not_leak_model_id(tmp_path, monkeypatch):
     data = make_app(tmp_path).test_client().get("/health").get_json()
     assert "model_id" not in data
     assert data["model_configured"] is True
+
+
+def test_history_falls_back_when_db_path_unwritable():
+    # Vercel serverless: project dir is read-only, only /tmp writable.
+    # History must not crash app import (500 FUNCTION_INVOCATION_FAILED).
+    history = History("/proc/dermascan/history.sqlite3")
+    assert "dermascan" in str(history.db_path)
+    assert history.recent(owner_hash="nobody") == []
+
+
+def test_vercel_env_uses_tmp_history_and_secure_cookie(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("HISTORY_DB", raising=False)
+    app = create_app({"TESTING": True})
+    assert app.config["SESSION_COOKIE_SECURE"] is True
+    assert app.test_client().get("/health").status_code == 200

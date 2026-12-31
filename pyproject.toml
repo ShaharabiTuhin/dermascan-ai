@@ -1,2 +1,20 @@
+# Vercel reads pyproject.toml before requirements.txt, so the runtime
+# dependencies must be declared here too - otherwise the deployed
+# function starts without Flask/Pillow and returns
+# 500 FUNCTION_INVOCATION_FAILED.
+[project]
+name = "dermascan-ai"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "Flask>=3.0",
+    "Pillow>=10.0",
+    "python-dotenv>=1.0",
+]
+
+# This repo is an application, not an installable package.
+[tool.uv]
+package = false
+
 [tool.vercel]
 entrypoint = "run:app"

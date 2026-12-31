@@ -201,3 +201,18 @@ history layout. Tests: 21 passed.
 Skipped with reason: Redis/load balancer/circuit breaker/scaling
 (single-instance free hosting), Brotli (host-handled), CAPTCHA
 (patient friction), confetti/glitch/magnetic (medical UI).
+
+### 2026-12-31 — Vercel 500 FUNCTION_INVOCATION_FAILED fix
+
+Root causes: (1) pyproject.toml (added for the Flask entrypoint)
+shadows requirements.txt on Vercel but declared no dependencies, so
+the function could start without Flask/Pillow — runtime deps now
+declared in [project] with [tool.uv] package = false; (2) scan
+history defaulted to data/history.sqlite3 under the project
+directory, which is read-only on Vercel serverless (only /tmp is
+writable) and create_app() runs at import time — history now
+defaults to /tmp/dermascan/history.sqlite3 when VERCEL is set, and
+History falls back to the temp dir on any unwritable path instead
+of crashing. Session cookie defaults Secure on Vercel. History on
+Vercel is ephemeral per instance (convenience only, as documented).
+Set SECRET_KEY in Vercel env so sessions survive across instances.

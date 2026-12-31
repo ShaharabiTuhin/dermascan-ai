@@ -10,17 +10,34 @@ Privacy choices, made deliberately for a health-adjacent tool:
 """
 
 import hashlib
+import logging
 import sqlite3
+import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+log = logging.getLogger(__name__)
 _lock = threading.Lock()
 
 
 class History:
     def __init__(self, db_path):
         self.db_path = Path(db_path)
+        try:
+            self._init_db()
+        except (OSError, sqlite3.Error):
+            # Read-only filesystem (e.g. Vercel serverless, where only
+            # /tmp is writable): history is a convenience, never a
+            # reason for the whole app to fail at import time.
+            fallback = (Path(tempfile.gettempdir())
+                        / "dermascan" / "history.sqlite3")
+            log.warning("History DB %s is not writable; using %s",
+                        self.db_path, fallback)
+            self.db_path = fallback
+            self._init_db()
+
+    def _init_db(self):
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.execute("""
